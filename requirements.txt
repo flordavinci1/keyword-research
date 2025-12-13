@@ -2,3 +2,6 @@ streamlit
 requests
 pytrends
 pandas
+beautifulsoup4
+lxml
+nltk
