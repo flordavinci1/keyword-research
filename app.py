@@ -3,10 +3,11 @@ import requests
 import urllib.parse
 import re
 import pandas as pd
-from pytrends.request import TrendReq # Importación de pytrends
+from pytrends.request import TrendReq 
+import time # Para añadir pausas entre llamadas a APIs externas
 
 # --- Configuración de la Página ---
-st.set_page_config(page_title="Keyword Explorer Educativo (completo)", layout="wide") # Cambiado a 'wide' para los gráficos
+st.set_page_config(page_title="Keyword Explorer Educativo (completo)", layout="wide") 
 st.title("🔍 Flor de Research - Un Keyword Explorer Educativo")
 st.write("Explorá ideas de palabras clave, descubrí intención de búsqueda y agrupá por tema para crear mejores contenidos.")
 
@@ -23,11 +24,11 @@ pais_cod = {
     "Chile": "CL",
     "Colombia": "CO",
     "Estados Unidos": "US",
-    "Global": "" # "" representa Global o "ALL" en pytrends
+    "Global": "" 
 }
-gl = pais_cod.get(pais, "AR") # Para Google Suggest
-geo = pais_cod.get(pais, "AR") # Para PyTrends
-hl = idioma # Para Google Suggest y PyTrends
+gl = pais_cod.get(pais, "AR") 
+geo = pais_cod.get(pais, "AR") 
+hl = idioma 
 
 query = st.text_input("🔡 Ingresá una palabra clave o tema:", placeholder="Ej: compostaje urbano")
 
@@ -61,36 +62,41 @@ def clasificar_intencion(palabra):
     # 4️⃣ Predeterminado
     return "📘 Informacional"
 
+# --- Función para obtener sugerencias de Google ---
+def get_google_suggestions(q, language, region):
+    url = f"https://suggestqueries.google.com/complete/search?client=firefox&q={urllib.parse.quote(q)}&hl={language}&gl={region}"
+    try:
+        r = requests.get(url, timeout=5)
+        r.raise_for_status()
+        return r.json()[1]
+    except Exception:
+        return []
 
 if query:
     st.markdown(f"## Resultados para: **{query}**")
     sugerencias_totales = []
 
-    # --- Contenedor para las 3 extracciones de datos (Google, YouTube, Wikipedia) ---
+    # --- Contenedor para las 3 extracciones de datos ---
     col1, col2, col3 = st.columns(3)
 
     # Sección 1: Sugerencias de Google (Columna 1)
     with col1:
         st.subheader("📚 Sugerencias desde Google")
-        try:
-            google_url = f"https://suggestqueries.google.com/complete/search?client=firefox&q={urllib.parse.quote(query)}&hl={hl}&gl={gl}"
-            r = requests.get(google_url)
-            google_suggestions = r.json()[1]
-            sugerencias_totales.extend(google_suggestions)
-            if google_suggestions:
-                for s in google_suggestions:
-                    st.markdown(f"- {s}")
-            else:
-                st.info("No se encontraron sugerencias.")
-        except Exception as e:
-            st.error(f"Error al obtener sugerencias de Google: {e}")
+        google_suggestions = get_google_suggestions(query, hl, gl)
+        sugerencias_totales.extend(google_suggestions)
+        if google_suggestions:
+            for s in google_suggestions:
+                st.markdown(f"- {s}")
+        else:
+            st.info("No se encontraron sugerencias.")
 
     # Sección 2: Sugerencias de YouTube (Columna 2)
     with col2:
         st.subheader("🎥 Sugerencias desde YouTube")
         try:
             yt_url = f"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={urllib.parse.quote(query)}&hl={hl}&gl={gl}"
-            r = requests.get(yt_url)
+            r = requests.get(yt_url, timeout=5)
+            r.raise_for_status()
             yt_suggestions = r.json()[1]
             sugerencias_totales.extend(yt_suggestions)
             if yt_suggestions:
@@ -101,7 +107,7 @@ if query:
         except Exception as e:
             st.error(f"Error al obtener sugerencias de YouTube: {e}")
 
-    # Sección 3: Wikipedia (Columna 3)
+    # Sección 3: Wikipedia (Columna 3 - CORREGIDA)
     with col3:
         st.subheader("📖 Temas y Entidades (Wikipedia)")
         try:
@@ -113,19 +119,69 @@ if query:
                 "srsearch": query,
                 "srlimit": 5
             }
-            r = requests.get(wiki_api, params=params)
-            results = r.json()["query"]["search"]
-            if results:
-                for result in results:
-                    title = result["title"]
-                    # Limitamos el snippet para mantener la limpieza
-                    snippet = result["snippet"]
-                    st.markdown(f"🔗 [{title}](https://es.wikipedia.org/wiki/{title.replace(' ', '_')})")
-                
+            r = requests.get(wiki_api, params=params, timeout=5)
+            r.raise_for_status() # Lanza error si no es 200 OK
+
+            data = r.json()
+
+            if 'query' in data and 'search' in data['query']:
+                results = data["query"]["search"]
+                if results:
+                    for result in results:
+                        title = result["title"]
+                        url = f"https://es.wikipedia.org/wiki/{title.replace(' ', '_')}"
+                        st.markdown(f"🔗 [{title}]({url})")
+                else:
+                    st.info("No se encontraron temas en Wikipedia.")
             else:
-                st.info("No se encontraron temas en Wikipedia.")
+                st.info("No se pudo obtener la estructura de datos de Wikipedia.")
+                
+        except requests.exceptions.HTTPError as e:
+            st.error(f"Error HTTP al consultar Wikipedia: {e}")
+        except requests.exceptions.RequestException as e:
+            st.error(f"Error de conexión/tiempo de espera: {e}")
         except Exception as e:
-            st.error(f"Error al consultar Wikipedia: {e}")
+            st.error(f"Error inesperado al consultar Wikipedia: {e}")
+
+    # --- NUEVA SECCIÓN: Expansión Temática de Segundo Nivel ---
+    st.markdown("---")
+    st.header("🔗 Expansión Semántica (Temas Relacionados)")
+    st.caption("Se toman las sugerencias más populares y se buscan variaciones, revelando temas conceptualmente cercanos (ej: 'vida sustentable').")
+
+    # Tomar las 5 primeras sugerencias de Google como "semillas"
+    semillas = google_suggestions[:5]
+    temas_segundo_nivel = set()
+
+    # Iterar sobre las semillas para expandir la búsqueda
+    if semillas:
+        st.info(f"Buscando nuevas sugerencias a partir de las semillas: {', '.join(semillas)}")
+        
+        # Usamos un placeholder para mostrar el progreso
+        placeholder = st.empty() 
+
+        for i, seed in enumerate(semillas):
+            # Añadir una pequeña pausa para ser amables con la API de Google
+            time.sleep(0.5) 
+            
+            # Mostrar progreso
+            placeholder.progress((i + 1) / len(semillas))
+
+            expanded_suggestions = get_google_suggestions(seed, hl, gl)
+            
+            # Filtramos: Buscamos palabras clave que NO contengan la query original
+            # y que tengan longitud razonable (no solo 'a', 'b', etc.)
+            for item in expanded_suggestions:
+                if query.lower() not in item.lower() and len(item.split()) > 1:
+                    temas_segundo_nivel.add(item)
+                    sugerencias_totales.append(item) # Añadir a totales para la clasificación final
+        
+        placeholder.empty() # Limpiar el placeholder de progreso
+        
+        if temas_segundo_nivel:
+            df_temas = pd.DataFrame(list(temas_segundo_nivel), columns=['Tema Relacionado'])
+            st.dataframe(df_temas, use_container_width=True, hide_index=True)
+        else:
+            st.warning("No se encontraron temas de segundo nivel.")
 
     # --- Sección 4: Data de Google Trends (Volumen Relativo y Relacionados) ---
     st.markdown("---")
@@ -135,7 +191,7 @@ if query:
     )
     
     try:
-        pytrends = TrendReq(hl=hl, tz=360) # Inicializar PyTrends con el idioma seleccionado
+        pytrends = TrendReq(hl=hl, tz=360) 
         kw_list = [query]
         
         # 4.1 Gráfico de Interés a lo largo del tiempo
@@ -144,12 +200,11 @@ if query:
         
         if not interest_over_time_df.empty and query in interest_over_time_df.columns:
             st.subheader(f"Tendencia de Búsqueda de '{query}' ({pais})")
-            # Usar la columna 'date' como índice si no lo es, y graficar la columna del query
             st.line_chart(interest_over_time_df[[query]])
         else:
             st.warning("No hay suficientes datos de tendencia disponibles para generar el gráfico.")
 
-        # 4.2 Palabras Clave y Temas Relacionados (Similares y Lematizados)
+        # 4.2 Palabras Clave y Temas Relacionados (Similares y Lematizadas)
         st.subheader("Palabras Clave Similares y Temas Emergentes")
         related_data = pytrends.related_queries()
         
@@ -161,9 +216,7 @@ if query:
                 st.markdown("**1. Consultas Populares (TOP)**")
                 df_top = related_data[query]['top']
                 if df_top is not None:
-                    # Agregamos la clasificación de intención a estas palabras
                     df_top['Intención'] = df_top['query'].apply(clasificar_intencion)
-                    # Convertir a DataFrame y mostrar solo las que nos interesan
                     df_top_display = df_top[['query', 'value', 'Intención']].rename(
                         columns={'query': 'Palabra Clave', 'value': 'Índice de Popularidad'}
                     )
@@ -176,7 +229,6 @@ if query:
                 st.markdown("**2. Temas Emergentes (RISING)**")
                 df_rising = related_data[query]['rising']
                 if df_rising is not None:
-                    # Agregamos la clasificación de intención a estas palabras
                     df_rising['Intención'] = df_rising['query'].apply(clasificar_intencion)
                     df_rising_display = df_rising[['query', 'value', 'Intención']].rename(
                         columns={'query': 'Palabra Clave', 'value': 'Potencial de Crecimiento'}
@@ -195,20 +247,17 @@ if query:
     # --- Sección 5: Clasificación Final (Combinada) ---
     st.markdown("---")
     st.header("🔎 Clasificación de Intención (Palabras Clave Totales)")
-    st.caption("Esta clasificación aplica patrones de texto a las sugerencias de Google y YouTube.")
+    st.caption("Esta clasificación aplica patrones de texto a todas las sugerencias de Google, YouTube y la Expansión Semántica.")
 
-    # Aseguramos que la lista sea única y ordenada
     sugerencias_unicas = sorted(set(sugerencias_totales))
 
-    # Creamos un DataFrame para mostrar la clasificación de forma limpia
     df_clasificacion = pd.DataFrame({
         'Palabra Clave': sugerencias_unicas,
         'Intención': [clasificar_intencion(s) for s in sugerencias_unicas]
     })
     
-    # Agrupamos por Intención
     for intencion, grupo in df_clasificacion.groupby('Intención'):
-        st.subheader(f"Categoría: {intencion}")
+        st.subheader(f"Categoría: {intencion} ({len(grupo)} resultados)")
         st.dataframe(grupo['Palabra Clave'].reset_index(drop=True), use_container_width=True, hide_index=True)
 
 
