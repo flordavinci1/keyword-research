@@ -100,7 +100,7 @@ def _fila(item: dict) -> dict:
         "Volumen": info.get("search_volume"),
         "KD": props.get("keyword_difficulty"),
         "CPC (USD)": info.get("cpc"),
-        "Competencia": info.get("competition_level"),
+        "Competencia": info.get("competition_level") or "",
         "Intención": INTENCIONES.get(intent),
         "Tendencia 12m": _serie_mensual(info.get("monthly_searches"))[-12:],
     }
