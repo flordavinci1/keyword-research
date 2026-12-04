@@ -1,7 +1,3 @@
-streamlit
-requests
-pytrends
-pandas
-beautifulsoup4
-lxml
-nltk
+streamlit>=1.40
+requests>=2.31
+pandas>=2.0
