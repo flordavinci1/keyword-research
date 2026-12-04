@@ -13,7 +13,6 @@ import ui
 
 # --- Configuración de la página ---
 st.set_page_config(page_title="Keyword Explorer · Crawla Co.lab", page_icon="🔍", layout="wide")
-ui.inyectar_css()
 
 # Navegador "real" para Google; UA identificable para Wikipedia (su política lo pide
 # y con un UA de navegador genérico suele devolver 403).
@@ -427,29 +426,33 @@ else:
     progreso.empty()
 
     # 2. Encabezado + tarjetas
-    ui.encabezado_resultados(query, pais, b["idioma"], hay_metricas)
+    semilla = ideas_dfs["semilla"] if ideas_dfs else None
+    ui.encabezado_resultados(query, pais, b["idioma"], hay_metricas,
+                             intencion=semilla["Intención"] if semilla else None)
     if aviso_limite:
         st.warning(f"Llegaste al límite de {MAX_BUSQUEDAS_DFS} búsquedas con métricas en esta sesión. "
                    "Las secciones gratuitas siguen funcionando.")
 
-    semilla = ideas_dfs["semilla"] if ideas_dfs else None
     if semilla:
-        cpc = semilla["CPC (USD)"]
+        cpc, kd = semilla["CPC (USD)"], semilla["KD"]
+        competencia = {"LOW": "Baja", "MEDIUM": "Media", "HIGH": "Alta"}.get(semilla["Competencia"], "—")
         ui.tarjetas_kpi([
-            ("Volumen mensual", formato_numero(semilla["Volumen"]), "búsquedas promedio", "#A78BFA"),
-            ("Dificultad (KD)", formato_numero(semilla["KD"]), etiqueta_kd(semilla["KD"]), "#F472B6"),
-            ("CPC", "—" if cpc is None or pd.isna(cpc) else f"US$ {cpc:.2f}", "costo por clic en Ads", "#4ADE9B"),
-            ("Intención", (semilla["Intención"] or "—").split(" ", 1)[-1], "según DataForSEO", "#FBBF24"),
+            ("Volumen mensual", formato_numero(semilla["Volumen"]), "Búsquedas mensuales promedio"),
+            ("Dificultad (KD)",
+             formato_numero(kd) + (f" · {etiqueta_kd(kd)}" if etiqueta_kd(kd) else ""),
+             "De 0 a 100: Fácil (<30), Media (30-49), Difícil (50-69), Muy difícil (70+)"),
+            ("CPC", "—" if cpc is None or pd.isna(cpc) else f"US$ {cpc:.2f}", "Costo por clic en Google Ads"),
+            ("Competencia Ads", competencia, "Cuántos anunciantes pujan por esta palabra"),
         ])
     elif ideas_dfs is not None:
         st.info("DataForSEO no tiene métricas para esta palabra clave exacta en este país e idioma.")
 
     ui.tarjetas_kpi([
-        ("Palabras clave", formato_numero(len(df_final)), "únicas, de todas las fuentes", None),
-        ("Preguntas", formato_numero(len(preguntas)), "para FAQs y H2", None),
-        ("Temas relacionados", formato_numero(len(temas)), "para pensar clusters", None),
+        ("Palabras clave", formato_numero(len(df_final)), "Únicas, de todas las fuentes"),
+        ("Preguntas", formato_numero(len(preguntas)), "Para FAQs y H2"),
+        ("Temas relacionados", formato_numero(len(temas)), "Para pensar clusters"),
         ("Long tail", formato_numero((df_final["Palabras"] >= 4).sum() if len(df_final) else 0),
-         "4 palabras o más", None),
+         "Búsquedas de 4 palabras o más"),
     ])
 
     if len(df_final):
